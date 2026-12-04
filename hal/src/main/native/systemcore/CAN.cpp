@@ -33,6 +33,7 @@
 #include "wpi/util/circular_buffer.hpp"
 #include "wpi/util/mutex.hpp"
 #include "wpi/util/print.hpp"
+#include "wpi/util/scope"
 #include "wpi/util/timestamp.hpp"
 
 using namespace wpi::hal;
@@ -130,6 +131,10 @@ struct PeriodicFrame {
 };
 
 struct SocketCanState {
+  SocketCanState() {
+    std::fill(std::begin(socketHandle), std::end(socketHandle), -1);
+  }
+
   wpi::net::EventLoopRunner readLoopRunner;
   wpi::net::EventLoopRunner writeLoopRunner;
   wpi::util::mutex writeMutex[wpi::hal::NUM_CAN_BUSES];
@@ -145,6 +150,8 @@ struct SocketCanState {
   wpi::util::DenseMap<uint32_t, HAL_CANStreamMessage>
       readFrames[wpi::hal::NUM_CAN_BUSES];
   std::vector<CANStreamStorage*> canStreams[wpi::hal::NUM_CAN_BUSES];
+  // Accessed only on readLoopRunner.
+  bool busesInitialized{false};
 
   bool InitializeBuses();
 
@@ -171,7 +178,9 @@ static SocketCanState* canState;
 
 namespace wpi::hal::init {
 void InitializeCAN() {
-  canState = new SocketCanState{};
+  // Reuse the process-lifetime state when HAL initialization is retried.
+  static auto* state = new SocketCanState;
+  canState = state;
   static UnlimitedHandleResource<HAL_CANStreamHandle, CANStreamStorage,
                                  HAL_HandleEnum::CAN_STREAM>
       cSH;
@@ -197,6 +206,27 @@ void CANStreamStorage::CheckFrame(const HAL_CANStreamMessage& message) {
 bool SocketCanState::InitializeBuses() {
   bool success = true;
   readLoopRunner.ExecSync([this, &success](wpi::net::uv::Loop& loop) {
+    if (busesInitialized) {
+      return;
+    }
+
+    std::array<std::shared_ptr<wpi::net::uv::Poll>, wpi::hal::NUM_CAN_BUSES>
+        polls;
+    wpi::util::scope_exit rollback{[&] {
+      // Stop polling before closing descriptors so a retry can safely reuse
+      // them, even before libuv finishes releasing the closed handles.
+      for (int i = 0; i < wpi::hal::NUM_CAN_BUSES; ++i) {
+        if (polls[i]) {
+          polls[i]->Stop();
+          polls[i]->Close();
+        }
+        std::scoped_lock lock{writeMutex[i]};
+        if (socketHandle[i] >= 0) {
+          close(std::exchange(socketHandle[i], -1));
+        }
+      }
+    }};
+
     if (HAL_SetCurrentThreadPriority(50) != 0) {
       wpi::util::print("Failed to set CAN thread priority\n");
     }
@@ -260,7 +290,8 @@ bool SocketCanState::InitializeBuses() {
         }
       }
 
-      auto poll = wpi::net::uv::Poll::Create(loop, socketHandle[i]);
+      auto& poll = polls[i];
+      poll = wpi::net::uv::Poll::Create(loop, socketHandle[i]);
       if (!poll) {
         wpi::util::print("wpi::net::uv::Poll::Create for CAN {} failed\n",
                          ifr.ifr_name);
@@ -313,6 +344,8 @@ bool SocketCanState::InitializeBuses() {
 
       poll->Start(UV_READABLE);
     }
+    busesInitialized = true;
+    rollback.release();
   });
   return success;
 }
