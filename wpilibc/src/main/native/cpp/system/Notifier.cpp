@@ -5,6 +5,7 @@
 #include "wpi/system/Notifier.hpp"
 
 #include <atomic>
+#include <memory>
 #include <utility>
 
 #include "wpi/hal/DriverStation.hpp"
@@ -26,7 +27,7 @@ Notifier::Notifier(int priority, std::function<void()> callback) {
   if (!callback) {
     throw WPILIB_MakeError(err::NullParameter, "callback");
   }
-  m_callback = callback;
+  SetCallback(std::move(callback));
   HAL_Status status = 0;
   m_notifier = HAL_CreateNotifier(&status);
   WPILIB_CheckErrorStatus(status, "InitializeNotifier");
@@ -45,16 +46,16 @@ Notifier::Notifier(int priority, std::function<void()> callback) {
         break;
       }
 
-      std::function<void()> callback;
+      // Retain the same callable across invocations and concurrent replacement.
+      decltype(m_callback) callback;
       {
         std::scoped_lock lock(m_processMutex);
         callback = m_callback;
       }
 
-      // call callback
       if (callback) {
         try {
-          callback();
+          (*callback)();
         } catch (const wpi::RuntimeError& e) {
           e.Report();
           WPILIB_ReportError(
@@ -70,7 +71,8 @@ Notifier::Notifier(int priority, std::function<void()> callback) {
         }
       }
 
-      // Ack notifier
+      // Release any replaced callback before acknowledging the alarm.
+      callback.reset();
       HAL_Status status = 0;
       HAL_AcknowledgeNotifierAlarm(notifier, &status);
       WPILIB_CheckErrorStatus(status, "AcknowledgeNotifier");
@@ -109,8 +111,13 @@ void Notifier::SetName(std::string_view name) {
 }
 
 void Notifier::SetCallback(std::function<void()> callback) {
+  decltype(m_callback) next;
+  if (callback) {
+    next = std::make_shared<std::function<void()>>(std::move(callback));
+  }
+  // Destroy the previous callback after unlocking so captures can reenter.
   std::scoped_lock lock(m_processMutex);
-  m_callback = callback;
+  m_callback.swap(next);
 }
 
 void Notifier::StartSingle(wpi::units::second_t delay) {

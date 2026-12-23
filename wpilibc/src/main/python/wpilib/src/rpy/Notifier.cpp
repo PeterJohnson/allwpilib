@@ -4,6 +4,7 @@
 
 #include "rpy/Notifier.h"
 
+#include <memory>
 #include <utility>
 
 #include <gilsafe_object.h>
@@ -34,7 +35,7 @@ PyNotifier::PyNotifier(std::function<void()> handler) {
   if (!handler) {
     throw WPILIB_MakeError(err::NullParameter, "handler");
   }
-  m_handler = handler;
+  SetCallback(std::move(handler));
   int32_t status = 0;
   m_notifier = HAL_CreateNotifier(&status);
   WPILIB_CheckErrorStatus(status, "CreateNotifier");
@@ -53,22 +54,23 @@ PyNotifier::PyNotifier(std::function<void()> handler) {
           break;
         }
 
-        std::function<void()> handler;
+        // Copying the Python callable would acquire the GIL under the lock.
+        decltype(m_handler) handler;
         {
           std::scoped_lock lock(m_processMutex);
           handler = m_handler;
         }
 
-        // call callback
         if (handler) {
           if (Py_IsFinalizing()) {
             break;
           }
 
-          handler();
+          (*handler)();
         }
 
-        // Ack notifier
+        // Release any replaced handler before acknowledging the alarm.
+        handler.reset();
         HAL_AcknowledgeNotifierAlarm(notifier, &status);
         WPILIB_CheckErrorStatus(status, "AcknowledgeNotifier");
       }
@@ -122,8 +124,13 @@ void PyNotifier::SetName(std::string_view name) {
 }
 
 void PyNotifier::SetCallback(std::function<void()> handler) {
+  decltype(m_handler) next;
+  if (handler) {
+    next = std::make_shared<std::function<void()>>(std::move(handler));
+  }
+  // Destroy the previous handler after unlocking so Python cleanup can reenter.
   std::scoped_lock lock(m_processMutex);
-  m_handler = handler;
+  m_handler.swap(next);
 }
 
 void PyNotifier::StartSingle(wpi::units::second_t delay) {

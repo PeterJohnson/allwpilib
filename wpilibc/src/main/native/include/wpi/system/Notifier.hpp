@@ -9,6 +9,7 @@
 #include <atomic>
 #include <concepts>
 #include <functional>
+#include <memory>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -87,7 +88,10 @@ class Notifier {
   /**
    * Change the callback function.
    *
-   * @param callback The callback function.
+   * A callback already dispatched may finish after this function returns.
+   * Subsequent invocations use the new callback.
+   *
+   * @param callback The callback function, or nullptr to clear it.
    */
   void SetCallback(std::function<void()> callback);
 
@@ -151,8 +155,8 @@ class Notifier {
   // HAL handle (atomic for proper destruction)
   std::atomic<HAL_NotifierHandle> m_notifier{0};
 
-  // The user-provided callback
-  std::function<void()> m_callback;
+  // Protected by m_processMutex.
+  std::shared_ptr<std::function<void()>> m_callback;
 };
 
 }  // namespace wpi

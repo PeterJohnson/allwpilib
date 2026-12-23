@@ -6,6 +6,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <memory>
+#include <semaphore>
+#include <utility>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -54,6 +57,67 @@ TEST_CASE_METHOD(NotifierTest, "NotifierTest StartSingle", "[wpilibc]") {
   sim::StepTiming(10.5_s);
 
   CHECK(1u == counter);
+}
+
+TEST_CASE_METHOD(NotifierTest, "NotifierTest MutableCallbackState",
+                 "[wpilibc]") {
+  std::atomic<int> observed{0};
+  Notifier notifier{[count = 0, &observed]() mutable { observed = ++count; }};
+  notifier.StartPeriodic(1_s);
+  sim::StepTiming(3_s);
+  CHECK(observed == 3);
+
+  notifier.SetCallback(nullptr);
+  sim::StepTiming(1_s);
+  CHECK(observed == 3);
+}
+
+TEST_CASE_METHOD(NotifierTest, "NotifierTest SetCallbackDuringCallback",
+                 "[wpilibc]") {
+  std::binary_semaphore started{0};
+  std::binary_semaphore resume{0};
+  std::atomic<int> calls{0};
+  auto state = std::make_shared<int>(0);
+  std::weak_ptr<int> lifetime = state;
+  Notifier notifier{[state = std::move(state), &started, &resume] {
+    auto* gate = &resume;
+    started.release();
+    gate->acquire();
+  }};
+  notifier.StartPeriodic(1_s);
+  sim::StepTimingAsync(1_s);
+  started.acquire();
+
+  // The running callback should share the registered callable and its captures.
+  auto owners = lifetime.use_count();
+  notifier.SetCallback([&] { ++calls; });
+  bool aliveDuringCallback = !lifetime.expired();
+  resume.release();
+
+  sim::StepTiming(1_s);
+  CHECK(owners == 1);
+  CHECK(aliveDuringCallback);
+  CHECK(lifetime.expired());
+  CHECK(calls == 1);
+}
+
+TEST_CASE_METHOD(NotifierTest, "NotifierTest SetCallbackAllowsReentry",
+                 "[wpilibc]") {
+  std::atomic<bool> called{false};
+  Notifier notifier{[] {}};
+  struct CallbackState {
+    Notifier& notifier;
+    std::atomic<bool>& called;
+    ~CallbackState() {
+      notifier.SetCallback([&called = called] { called = true; });
+    }
+  };
+  notifier.SetCallback(
+      [state = std::make_shared<CallbackState>(notifier, called)] {});
+  notifier.SetCallback([] {});
+  notifier.StartSingle(1_s);
+  sim::StepTiming(1_s);
+  CHECK(called);
 }
 
 TEST_CASE_METHOD(NotifierTest, "NotifierTest StepTimingDoesNotWaitOnIdle",

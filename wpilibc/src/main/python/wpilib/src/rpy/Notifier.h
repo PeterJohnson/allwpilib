@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <string_view>
 #include <thread>
 #include <type_traits>
@@ -55,7 +56,10 @@ class PyNotifier {
   /**
    * Change the handler function.
    *
-   * @param handler Handler
+   * A handler already dispatched may finish after this function returns.
+   * Subsequent invocations use the new handler.
+   *
+   * @param handler The handler function.
    */
   void SetCallback(std::function<void()> handler);
 
@@ -111,8 +115,8 @@ class PyNotifier {
   // HAL handle, atomic for proper destruction
   std::atomic<HAL_NotifierHandle> m_notifier{0};
 
-  // Address of the handler
-  std::function<void()> m_handler;
+  // Protected by m_processMutex.
+  std::shared_ptr<std::function<void()>> m_handler;
 };
 
 }  // namespace wpi
