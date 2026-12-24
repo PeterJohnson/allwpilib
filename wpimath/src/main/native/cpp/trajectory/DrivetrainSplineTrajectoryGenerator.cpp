@@ -5,6 +5,8 @@
 #include "wpi/math/trajectory/DrivetrainSplineTrajectoryGenerator.hpp"
 
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -22,6 +24,7 @@
 #include "wpi/units/angle.hpp"
 #include "wpi/units/curvature.hpp"
 #include "wpi/units/time.hpp"
+#include "wpi/util/mutex.hpp"
 #include "wpi/util/print.hpp"
 
 using namespace wpi::math;
@@ -31,12 +34,21 @@ const DrivetrainSplineTrajectory
         std::vector<DrivetrainSplineSample>{DrivetrainSplineSample{
             0_s, Pose2d{}, ChassisVelocities{}, ChassisAccelerations{},
             wpi::units::curvature_t{0.0}}});
-std::function<void(const char*)>
-    DrivetrainSplineTrajectoryGenerator::s_errorFunc;
+
+namespace {
+using ErrorHandler = std::function<void(const char*)>;
+wpi::util::mutex errorHandlerMutex;
+std::shared_ptr<ErrorHandler> errorHandler;
+}  // namespace
 
 void DrivetrainSplineTrajectoryGenerator::ReportError(const char* error) {
-  if (s_errorFunc) {
-    s_errorFunc(error);
+  std::shared_ptr<ErrorHandler> handler;
+  {
+    std::scoped_lock lock{errorHandlerMutex};
+    handler = errorHandler;
+  }
+  if (handler) {
+    (*handler)(error);
   } else {
     wpi::util::print(stderr, "DrivetrainSplineTrajectoryGenerator error: {}\n",
                      error);
@@ -161,5 +173,8 @@ DrivetrainSplineTrajectory DrivetrainSplineTrajectoryGenerator::Generate(
 
 void DrivetrainSplineTrajectoryGenerator::SetErrorHandler(
     std::function<void(const char*)> func) {
-  s_errorFunc = std::move(func);
+  auto handler =
+      func ? std::make_shared<ErrorHandler>(std::move(func)) : nullptr;
+  std::scoped_lock lock{errorHandlerMutex};
+  errorHandler.swap(handler);
 }

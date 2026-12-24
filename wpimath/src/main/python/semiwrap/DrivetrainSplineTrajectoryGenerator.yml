@@ -19,3 +19,4 @@ classes:
         - [CubicHermiteSpline]
         - [QuinticHermiteSpline]
       SetErrorHandler:
+        disable_none: false

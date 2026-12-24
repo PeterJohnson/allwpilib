@@ -117,8 +117,10 @@ class WPILIB_DLLEXPORT DrivetrainSplineTrajectoryGenerator {
 
   /**
    * Set error reporting function. By default, it is output to stderr.
+   * Replacing the handler leaves in-progress calls unaffected. Multiple threads
+   * may invoke the same handler concurrently.
    *
-   * @param func Error reporting function.
+   * @param func Error reporting function, or null to restore stderr.
    */
   static void SetErrorHandler(std::function<void(const char*)> func);
 
@@ -126,6 +128,5 @@ class WPILIB_DLLEXPORT DrivetrainSplineTrajectoryGenerator {
   static void ReportError(const char* error);
 
   static const DrivetrainSplineTrajectory DO_NOTHING_TRAJECTORY;
-  static std::function<void(const char*)> s_errorFunc;
 };
 }  // namespace wpi::math

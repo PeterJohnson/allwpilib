@@ -5,6 +5,8 @@
 #include "wpi/math/trajectory/DrivetrainSplineTrajectoryGenerator.hpp"
 
 #include <cstddef>
+#include <memory>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -18,6 +20,7 @@
 #include "wpi/units/math.hpp"
 #include "wpi/units/time.hpp"
 #include "wpi/units/velocity.hpp"
+#include "wpi/util/scope"
 
 using namespace wpi::math;
 
@@ -45,6 +48,25 @@ TEST_CASE("DrivetrainSplineTrajectoryGeneratorTest ReturnsEmptyOnMalformed",
 
   REQUIRE(t.Samples().size() == 1u);
   REQUIRE(t.Duration() == 0_s);
+}
+
+TEST_CASE("DrivetrainSplineTrajectoryGeneratorTest ErrorHandlerCanClearItself",
+          "[wpimath]") {
+  using Generator = DrivetrainSplineTrajectoryGenerator;
+  auto token = std::make_shared<int>();
+  std::weak_ptr<int> lifetime = token;
+  wpi::util::scope_exit reset{[] { Generator::SetErrorHandler(nullptr); }};
+  auto clear = [&] {
+    Generator::SetErrorHandler(nullptr);
+    CHECK_FALSE(lifetime.expired());
+  };
+  Generator::SetErrorHandler(
+      [token = std::move(token), &clear](const char*) { clear(); });
+
+  Generator::Generate(
+      std::vector<Pose2d>{Pose2d{0_m, 0_m, 0_deg}, Pose2d{1_m, 0_m, 180_deg}},
+      TrajectoryConfig(12_fps, 12_fps_sq));
+  CHECK(lifetime.expired());
 }
 
 TEST_CASE("DrivetrainSplineTrajectoryGeneratorTest CurvatureOptimization",

@@ -44,6 +44,26 @@ def get_test_trajectory(config: TrajectoryConfig) -> DrivetrainSplineTrajectory:
     )
 
 
+def test_trajectory_error_handler_can_replace_itself():
+    generator = DrivetrainSplineTrajectoryGenerator
+    calls = []
+
+    def handler(message):
+        calls.append("first")
+        generator.set_error_handler(lambda message: calls.append("second"))
+
+    generator.set_error_handler(handler)
+    try:
+        for _ in range(2):
+            generator.generate(
+                [Pose2d(0, 0, 0), Pose2d(1, 0, math.pi)],
+                TrajectoryConfig.from_fps(12, 12),
+            )
+        assert calls == ["first", "second"]
+    finally:
+        generator.set_error_handler(None)
+
+
 #
 # DrivetrainSplineTrajectoryParameterizer
 #
