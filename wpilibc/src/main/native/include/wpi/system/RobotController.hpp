@@ -45,6 +45,8 @@ class RobotController {
   /**
    * Sets a new source to provide the clock time in nanoseconds. Changing this
    * affects the return value of {@code GetTime}.
+   * An in-progress call keeps its current supplier. Multiple threads may
+   * invoke the same supplier concurrently.
    *
    * @param supplier Function to return the time in nanoseconds.
    */
@@ -207,9 +209,6 @@ class RobotController {
    * @return The mode of the CAN bus
    */
   static CANBusMode GetCANBusMode(CANPort busId);
-
- private:
-  static std::function<int64_t()> m_timeSource;
 };
 
 }  // namespace wpi

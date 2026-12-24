@@ -24,6 +24,16 @@ def timing_setup():
     resume_timing()
 
 
+def test_time_source_can_replace_itself():
+    def source():
+        RobotController.set_time_source(lambda: 42)
+        return 1
+
+    RobotController.set_time_source(source)
+    assert RobotController.get_time() == 1
+    assert RobotController.get_time() == 42
+
+
 def test_start_stop():
     timer = Timer()
 

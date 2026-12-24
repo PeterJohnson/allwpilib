@@ -6,6 +6,9 @@
 
 #include <stdint.h>
 
+#include <memory>
+#include <utility>
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -41,6 +44,30 @@ class TimerTest {
 };
 
 }  // namespace
+
+TEST_CASE_METHOD(TimerTest, "TimerTest TimeSourceCanReplaceItself",
+                 "[wpilibc]") {
+  ScopedMockTimeSource restore;
+  auto token = std::make_shared<int>();
+  std::weak_ptr<int> lifetime = token;
+  auto replace = [&] {
+    RobotController::SetTimeSource([] { return 42; });
+    CHECK_FALSE(lifetime.expired());
+  };
+  RobotController::SetTimeSource(
+      [token = std::move(token), &replace, count = 0]() mutable {
+        int value = ++count;
+        if (value == 2) {
+          replace();
+        }
+        return value;
+      });
+
+  CHECK(RobotController::GetTime() == 1);
+  CHECK(RobotController::GetTime() == 2);
+  CHECK(lifetime.expired());
+  CHECK(RobotController::GetTime() == 42);
+}
 
 TEST_CASE_METHOD(TimerTest, "TimerTest StartStop", "[wpilibc]") {
   Timer timer;

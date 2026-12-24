@@ -4,20 +4,28 @@
 
 #include "wpi/system/RobotController.hpp"
 
+#include <atomic>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <utility>
 
 #include "wpi/hal/CAN.h"
 #include "wpi/hal/HAL.h"
 #include "wpi/hal/Power.h"
 #include "wpi/system/Errors.hpp"
+#include "wpi/util/mutex.hpp"
 #include "wpi/util/string.hpp"
 
 using namespace wpi;
 
-std::function<int64_t()> RobotController::m_timeSource = [] {
-  return RobotController::GetMonotonicTime();
-};
+namespace {
+// Keep the default clock free of locking and reference counting.
+std::atomic<bool> hasCustomTimeSource{false};
+wpi::util::mutex timeSourceMutex;
+std::shared_ptr<std::function<int64_t()>> timeSource;
+}  // namespace
 
 std::string RobotController::GetSerialNumber() {
   WPI_String serialNum;
@@ -32,11 +40,24 @@ int32_t RobotController::GetTeamNumber() {
 }
 
 void RobotController::SetTimeSource(std::function<int64_t()> supplier) {
-  m_timeSource = supplier;
+  auto source = std::make_shared<std::function<int64_t()>>(std::move(supplier));
+  {
+    std::scoped_lock lock{timeSourceMutex};
+    timeSource.swap(source);
+    hasCustomTimeSource = true;
+  }
 }
 
 int64_t RobotController::GetTime() {
-  return m_timeSource();
+  if (!hasCustomTimeSource) {
+    return GetMonotonicTime();
+  }
+  std::shared_ptr<std::function<int64_t()>> source;
+  {
+    std::scoped_lock lock{timeSourceMutex};
+    source = timeSource;
+  }
+  return (*source)();
 }
 
 int64_t RobotController::GetMonotonicTime() {
